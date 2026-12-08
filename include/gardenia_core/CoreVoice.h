@@ -351,8 +351,9 @@ public:
     void setPatch(const Patch& patch)
     {
         // Write to inactive buffer, then swap (lock-free for audio thread reads)
+        // writeIdx is always 0 or 1 (complement of the atomic read index).
         const int writeIdx = 1 - patchReadIndex_.load(std::memory_order_acquire);
-        patchBuffer_[writeIdx] = patch;
+        patchBuffer_[static_cast<size_t> (writeIdx)] = patch;
         patchReadIndex_.store(writeIdx, std::memory_order_release);
 
         // Update envelope parameters from patch
@@ -637,7 +638,8 @@ private:
                     result = gardenia_core::min_val(x, y);
                     break;
                 case MODIFIER_XOR:
-                    result = ((int)(x * 255.0f) ^ (int)(y * 255.0f)) / 255.0f;
+                    // 8-bit XOR in integer domain; quotient is exact in float for 0..255.
+                    result = static_cast<float> ((int)(x * 255.0f) ^ (int)(y * 255.0f)) / 255.0f;
                     break;
                 case MODIFIER_GE:
                     result = (x >= y) ? 1.0f : 0.0f;
@@ -649,19 +651,22 @@ private:
                 {
                     int quantizeBits = (int)(y * 8.0f);
                     int mask = (0xFF << (8 - quantizeBits)) & 0xFF;
-                    result = ((int)(x * 255.0f) & mask) / 255.0f;
+                    // Masked 8-bit value 0..255; float conversion is exact.
+                    result = static_cast<float> ((int)(x * 255.0f) & mask) / 255.0f;
                     break;
                 }
                 case MODIFIER_LAG_PROCESSOR:
                 {
                     float lag = y * 0.25f + 0.01f;
-                    float oldValue = modulationSources_[MOD_SRC_OP_1 + i];
+                    // i ∈ [0, kNumModifiers); MOD_SRC_OP_1 + i is a valid source index.
+                    const size_t opIdx = static_cast<size_t> (MOD_SRC_OP_1 + i);
+                    float oldValue = modulationSources_[opIdx];
                     result = oldValue * (1.0f - lag) + x * lag;
                     break;
                 }
             }
 
-            modulationSources_[MOD_SRC_OP_1 + i] = result;
+            modulationSources_[static_cast<size_t> (MOD_SRC_OP_1 + i)] = result;
         }
 
         // Initialize destinations
@@ -969,10 +974,14 @@ private:
         }
 
         const float mixScale = kOscMixScale;
+
+        // Caller-validated block size is non-negative and within prepared capacity.
+        // Index with size_t so vector/array subscript conversions are sign-clean.
+        const size_t nSamples = static_cast<size_t> (numSamples);
         
         // Pre-render envelope values for per-sample modulation (to avoid double-rendering)
         // Use pre-allocated buffers (no allocation!)
-        for (int i = 0; i < numSamples; ++i)
+        for (size_t i = 0; i < nSamples; ++i)
         {
             envValues_[i] = envelope_.render();
             filterEnvValues_[i] = filterEnvelope_.render();
@@ -985,7 +994,7 @@ private:
         switch (getPatchForRead().mix_op)
         {
             case OP_RING_MOD:
-                for (int i = 0; i < numSamples; ++i)
+                for (size_t i = 0; i < nSamples; ++i)
                 {
                     // Update modulation per sample before using mix parameters
                     updatePerSampleModulation(envValues_[i], filterEnvValues_[i], auxEnvValues1_[i], auxEnvValues2_[i]);
@@ -1008,7 +1017,7 @@ private:
                 }
                 break;
             case OP_XOR:
-                for (int i = 0; i < numSamples; ++i)
+                for (size_t i = 0; i < nSamples; ++i)
                 {
                     updatePerSampleModulation(envValues_[i], filterEnvValues_[i], auxEnvValues1_[i], auxEnvValues2_[i]);
                     
@@ -1025,7 +1034,7 @@ private:
                 }
                 break;
             case OP_FOLD:
-                for (int i = 0; i < numSamples; ++i)
+                for (size_t i = 0; i < nSamples; ++i)
                 {
                     updatePerSampleModulation(envValues_[i], filterEnvValues_[i], auxEnvValues1_[i], auxEnvValues2_[i]);
                     
@@ -1051,7 +1060,7 @@ private:
                 }
                 break;
             case OP_BITS:
-                for (int i = 0; i < numSamples; ++i)
+                for (size_t i = 0; i < nSamples; ++i)
                 {
                     updatePerSampleModulation(envValues_[i], filterEnvValues_[i], auxEnvValues1_[i], auxEnvValues2_[i]);
                     
@@ -1066,22 +1075,22 @@ private:
                     const int mask = (kBitMask << (kBitCrushBits - bits)) & kBitMask;
                     
                     float mix = (osc1Buffer_[i] * osc1Gain + osc2Buffer_[i] * osc2Gain) * mixScale;
-                    // Quantize to reduced bit depth
+                    // Quantize to reduced bit depth. quantized ∈ [0, 255]; float scale is exact.
                     int quantized = ((int)(mix * kXorScale + kXorOffset)) & mask;
-                    buffer[i] = (quantized / kXorScale) - 1.0f;
+                    buffer[i] = (static_cast<float> (quantized) / kXorScale) - 1.0f;
                 }
                 break;
             case OP_FM:
                 // For FM, OSC1 (carrier) is already modulated by OSC2 (modulator)
                 // Output is the FM result - the mix parameter controls FM depth
-                for (int i = 0; i < numSamples; ++i)
+                for (size_t i = 0; i < nSamples; ++i)
                 {
                     // OSC1 is the FM result (carrier modulated by OSC2)
                     buffer[i] = osc1Buffer_[i] * mixScale;
                 }
                 break;
             default:
-                for (int i = 0; i < numSamples; ++i)
+                for (size_t i = 0; i < nSamples; ++i)
                 {
                     updatePerSampleModulation(envValues_[i], filterEnvValues_[i], auxEnvValues1_[i], auxEnvValues2_[i]);
                     
@@ -1135,7 +1144,7 @@ private:
         // Apply VCA with envelope
         float baseVCA = modulationDestinations_[MOD_DST_VCA];
         
-        for (int i = 0; i < numSamples; ++i)
+        for (size_t i = 0; i < nSamples; ++i)
         {
             // Use pre-rendered envelope values (already rendered above to avoid double-rendering)
             float envValue = envValues_[i];
@@ -1238,7 +1247,8 @@ private:
 
     inline const Patch& getPatchForRead() const
     {
-        return patchBuffer_[patchReadIndex_.load(std::memory_order_acquire)];
+        // patchReadIndex_ is only ever stored as 0 or 1.
+        return patchBuffer_[static_cast<size_t> (patchReadIndex_.load(std::memory_order_acquire))];
     }
 
 

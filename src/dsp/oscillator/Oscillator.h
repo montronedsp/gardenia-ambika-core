@@ -643,7 +643,9 @@ private:
             int x = (int)bitlandParam_;
             int phaseInt = (int)(phase_ * 256.0);
             int result = ((phaseInt ^ (x << 1)) & (~x)) + (x >> 1);
-            buffer[i] = (result / 128.0f) - 1.0f;
+            // result is 8-bit-domain integer arithmetic; |result| << 2^24 so float
+            // conversion is exact. Explicit cast documents the intentional scale.
+            buffer[i] = (static_cast<float> (result) / 128.0f) - 1.0f;
 
             phase_ += phaseIncrement_;
             if (phase_ >= 1.0) phase_ -= 1.0;

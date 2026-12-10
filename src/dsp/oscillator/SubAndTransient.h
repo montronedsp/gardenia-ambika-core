@@ -143,7 +143,8 @@ public:
                     {
                         // Original: gain_ = counter_; return counter_ < 32 ? 255 : 0;
                         // Convert 8-bit (0-255) to float (-1 to +1): (value - 128) / 128
-                        gain_ = counter_ / static_cast<float>(kMaxCounter);
+                        // counter_ ∈ [0, 255]; float conversion is exact.
+                        gain_ = static_cast<float> (counter_) / static_cast<float>(kMaxCounter);
                         value = (counter_ < kClickThreshold) ? 1.0f : 0.0f; // Click pulse
                         --counter_;
                     }
@@ -158,7 +159,8 @@ public:
                     if (counter_ > 0)
                     {
                         // Original: gain_ = counter_; rng_state_ = rng_state_ * 73 + counter_; return rng_state_;
-                        gain_ = counter_ / static_cast<float>(kMaxCounter);
+                        // counter_ ∈ [0, 255]; float conversion is exact.
+                        gain_ = static_cast<float> (counter_) / static_cast<float>(kMaxCounter);
                         if (rngState_ == 0) rngState_ = 1;
                         // Simple LCG: rng_state_ * 73 + counter_
                         static constexpr uint16_t kLcgMultiplier = 73;  // Linear Congruential Generator multiplier
@@ -196,9 +198,10 @@ public:
                         }
                         
                         // Sawtooth envelope: up then down at bit 7 (0x80 = 128)
-                        gain_ = (counter_ & kBlowGateBit) ? 
-                                (kMaxCounter - counter_) / static_cast<float>(kMaxCounter) : 
-                                counter_ / static_cast<float>(kMaxCounter);
+                        // counter_ ∈ [0, 255]; (kMaxCounter - counter_) likewise. Exact float.
+                        gain_ = (counter_ & kBlowGateBit) ?
+                                static_cast<float> (kMaxCounter - counter_) / static_cast<float>(kMaxCounter) :
+                                static_cast<float> (counter_) / static_cast<float>(kMaxCounter);
                         
                         if (rngState_ == 0) rngState_ = 1;
                         // Convert 16-bit signed to float (-1 to +1)
@@ -221,8 +224,9 @@ public:
                         static constexpr int kMetallicMultiplier = 57;   // Harmonic multiplier for metallic sound
                         static constexpr float kUint8ToFloat = 1.0f / 128.0f;  // Convert 8-bit to normalized float
                         
-                        gain_ = (counter_ >= kMetallicThreshold) ? 1.0f : 
-                                (counter_ << kMetallicGainShift) / static_cast<float>(kMaxCounter);
+                        // (counter_ << 2) ∈ [0, 252] for counter_ < 64; exact in float.
+                        gain_ = (counter_ >= kMetallicThreshold) ? 1.0f :
+                                static_cast<float> (counter_ << kMetallicGainShift) / static_cast<float>(kMaxCounter);
                         // Multiply and wrap to create harmonic content
                         uint8_t metallicValue = static_cast<uint8_t>(counter_ * kMetallicMultiplier);
                         value = (static_cast<int16_t>(metallicValue) * kUint8ToFloat) - 1.0f;
